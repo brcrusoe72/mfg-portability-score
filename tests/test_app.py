@@ -119,3 +119,28 @@ def test_invalid_experience_is_rejected(client, experience):
         },
     )
     assert response.status_code == 400
+
+
+@pytest.mark.parametrize("route,field", [("/submit", "data"), ("/api/reports", "json")])
+@pytest.mark.parametrize("platform_id,status", [(2**63 - 1, 404), (2**63, 400)])
+def test_report_id_boundary(client, session_factory, route, field, platform_id, status):
+    payload = {"platform_id": platform_id, "experience": "Boundary check"}
+    response = client.post(route, **{field: payload})
+    assert response.status_code == status
+    with session_factory() as session:
+        assert session.scalar(select(UserReport)) is None
+
+
+def test_compare_keeps_valid_platforms(client):
+    args = {"ids": f"1, {2**63 - 1},{2**63},²"}
+    response = client.get("/api/compare", query_string=args)
+    assert response.status_code == 200
+    assert [platform["id"] for platform in response.get_json()] == [1]
+    response = client.get("/compare", query_string=args)
+    assert response.status_code == 200
+    assert b"Test MES" in response.data
+
+
+def test_unrepresentable_lookup_id(client):
+    assert client.get(f"/api/platforms/{2**63}").status_code == 404
+    assert client.get("/api/compare", query_string={"ids": str(2**63)}).status_code == 400
