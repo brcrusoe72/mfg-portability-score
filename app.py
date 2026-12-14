@@ -14,6 +14,23 @@ engine = create_engine(f"sqlite:///{DB_PATH}", echo=False)
 Session = sessionmaker(bind=engine)
 
 MAX_EXPERIENCE_LENGTH = 10_000
+MAX_PLATFORM_ID = (1 << 63) - 1  # SQLite INTEGER
+
+
+def _compare_ids(raw):
+    """Keep usable IDs, as the compare routes already do for mixed input."""
+    result = []
+    for token in raw.split(","):
+        token = token.strip()
+        if not token.isdecimal():
+            continue
+        try:
+            value = int(token)
+        except ValueError:  # Includes strings beyond Python's integer conversion limit.
+            continue
+        if 0 < value <= MAX_PLATFORM_ID:
+            result.append(value)
+    return result
 
 
 def get_platforms(session):
@@ -52,6 +69,8 @@ def build_user_report(data):
     platform_id = _integer_field(data, "platform_id")
     if platform_id <= 0:
         raise ValueError("platform_id must be a positive integer")
+    if platform_id > MAX_PLATFORM_ID:
+        raise ValueError("platform_id is out of range")
 
     rating = _integer_field(data, "rating", 3)
     if not 1 <= rating <= 5:
@@ -106,7 +125,7 @@ def compare():
             platforms.sort(key=lambda p: p.overall_score, reverse=True)
         return render_template("compare_select.html", platforms=platforms)
 
-    id_list = [int(i) for i in ids.split(",") if i.strip().isdigit()]
+    id_list = _compare_ids(ids)
     with Session() as session:
         platforms = session.query(Platform).options(
             joinedload(Platform.scores).joinedload(Score.dimension)
@@ -146,6 +165,8 @@ def api_platforms():
 
 @app.route("/api/platforms/<int:pid>")
 def api_platform_detail(pid):
+    if pid > MAX_PLATFORM_ID:
+        return jsonify({"error": "Not found"}), 404
     with Session() as session:
         platform = session.query(Platform).options(
             joinedload(Platform.scores).joinedload(Score.dimension)
@@ -159,7 +180,7 @@ def api_platform_detail(pid):
 @app.route("/api/compare")
 def api_compare():
     ids = request.args.get("ids", "")
-    id_list = [int(i) for i in ids.split(",") if i.strip().isdigit()]
+    id_list = _compare_ids(ids)
     if not id_list:
         return jsonify({"error": "Provide ?ids=1,2,3"}), 400
 
